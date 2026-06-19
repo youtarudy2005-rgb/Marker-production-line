@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MarkerLine v1.0 — Ink Marker Production Line</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #050A14; color: #F1F5F9; font-family: 'Segoe UI', sans-serif; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #0A0F1A; }
+    ::-webkit-scrollbar-thumb { background: #1E293B; border-radius: 3px; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .spin { display: inline-block; animation: spin 1.2s linear infinite; }
+    @keyframes pulse-red { 0%,100% { box-shadow: 0 0 12px #EF444433; } 50% { box-shadow: 0 0 28px #EF4444aa; } }
+    .fault-pulse { animation: pulse-red 1.4s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useRef, useCallback } = React;
+
+/* ── CONSTANTS ──────────────────────────────────────────────────────────── */
+const STAGES = [
+  { id:1, name:"Stage 1", label:"Tip Assembly",   icon:"✏️",
+    description:"Felt tip cut & pressed into nib housing",
+    color:"#3B82F6",
+    defectTypes:["Tip misaligned","Tip too short","Nib crack detected"],
+    durationMs:1800 },
+  { id:2, name:"Stage 2", label:"Ink Fill",        icon:"🖋️",
+    description:"Ink cartridge filled and sealed",
+    color:"#8B5CF6",
+    defectTypes:["Underfill detected","Seal leak","Wrong ink viscosity"],
+    durationMs:2200 },
+  { id:3, name:"Stage 3", label:"Body Assembly",   icon:"🔧",
+    description:"Barrel assembled around ink cartridge",
+    color:"#F59E0B",
+    defectTypes:["Body crack","Cartridge loose","Barrel diameter out of spec"],
+    durationMs:1600 },
+  { id:4, name:"Stage 4", label:"Cap & QC",        icon:"✅",
+    description:"Cap fitted and final quality check",
+    color:"#10B981",
+    defectTypes:["Cap loose","Cap missing","QC dimension fail"],
+    durationMs:1400 },
+];
+
+const DEFECT_RATE = 0.12;
+const MAX_HISTORY = 60;
+
+const STATUS = { IDLE:"IDLE", RUNNING:"RUNNING", FAULTED:"FAULTED", STOPPED:"STOPPED" };
+
+const rnd = (a,b) => Math.random()*(b-a)+a;
+
+function runStage(i) {
+  const s = STAGES[i];
+  const bad = Math.random() < DEFECT_RATE;
+  return {
+    passed: !bad,
+    defectReason: bad ? s.defectTypes[Math.floor(Math.random()*s.defectTypes.length)] : null,
+    temp: parseFloat(rnd(18,35).toFixed(1)),
+    cycleTimeMs: s.durationMs + Math.floor(rnd(-200,300)),
+  };
+}
+
+/* ── STATUS BADGE ───────────────────────────────────────────────────────── */
+function StatusBadge({ status }) {
+  const M = {
+    IDLE:    { bg:"#1E293B", color:"#94A3B8", label:"● IDLE" },
+    RUNNING: { bg:"#052E16", color:"#4ADE80", label:"▶ RUNNING" },
+    FAULTED: { bg:"#3B0764", color:"#F472B6", label:"⚠ FAULTED" },
+    STOPPED: { bg:"#1C1917", color:"#FB923C", label:"■ STOPPED" },
+  }[status];
+  return (
+    <span style={{ background:M.bg, color:M.color,
+      padding:"4px 12px", borderRadius:4,
+      fontFamily:"'Courier New',monospace", fontSize:13, fontWeight:700, letterSpacing:1,
+      border:`1px solid ${M.color}44` }}>{M.label}</span>
+  );
+}
+
+/* ── STAGE CARD ─────────────────────────────────────────────────────────── */
+function StageCard({ stage, active, completed, defect, progress }) {
+  const border = defect ? "2px solid #EF4444"
+    : active ? `2px solid ${stage.color}`
+    : completed ? "2px solid #22C55E55"
+    : "2px solid #1E293B";
+
+  return (
+    <div style={{ flex:1, minWidth:160, background: active?"#0F172A":"#0A0F1A",
+      border, borderRadius:10, padding:"16px 14px", position:"relative",
+      overflow:"hidden", transition:"all .3s",
+      boxShadow: active ? `0 0 20px ${stage.color}44` : "none" }}>
+
+      {/* top glow bar */}
+      <div style={{ position:"absolute", top:0, left:0, right:0, height:3,
+        background: defect?"#EF4444": active?stage.color: completed?"#22C55E":"#1E293B",
+        transition:"background .3s" }} />
+
+      <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6 }}>
+        <span style={{ fontSize:20 }}>{stage.icon}</span>
+        <div style={{ flex:1, minWidth:0 }}>
+          <div style={{ color:"#64748B", fontSize:10, textTransform:"uppercase", letterSpacing:1 }}>
+            {stage.name}
+          </div>
+          <div style={{ color:"#F1F5F9", fontWeight:700, fontSize:13 }}>{stage.label}</div>
+        </div>
+        {defect    && <span style={{ color:"#EF4444", fontSize:16 }}>✗</span>}
+        {!defect && completed && <span style={{ color:"#22C55E", fontSize:16 }}>✓</span>}
+        {active && !defect && <span className="spin" style={{ color:stage.color, fontSize:16 }}>⟳</span>}
+      </div>
+
+      <div style={{ color:"#475569", fontSize:10, marginBottom:8 }}>{stage.description}</div>
+
+      <div style={{ background:"#1E293B", borderRadius:3, height:4, overflow:"hidden" }}>
+        <div style={{ height:"100%", borderRadius:3, transition:"width .1s linear",
+          background: defect?"#EF4444":stage.color,
+          width: active?`${progress}%`: completed?"100%":"0%" }} />
+      </div>
+
+      {defect && (
+        <div style={{ marginTop:7, padding:"4px 7px", background:"#1C0B0B",
+          border:"1px solid #EF444433", borderRadius:4, color:"#FCA5A5", fontSize:10 }}>
+          ⚠ {defect}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── MINI SPARKLINE CHART ───────────────────────────────────────────────── */
+function Chart({ data, color="#3B82F6", label, unit="" }) {
+  const W=220, H=56;
+  const max=Math.max(...data,1), min=Math.min(...data,0), rng=max-min||1;
+  const pts = data.length < 2
+    ? `0,${H/2} ${W},${H/2}`
+    : data.map((v,i) => {
+        const x = (i/(data.length-1))*W;
+        const y = H - ((v-min)/rng)*(H-10) - 2;
+        return `${x},${y}`;
+      }).join(" ");
+  const last = data[data.length-1];
+  return (
+    <div style={{ background:"#0A0F1A", border:"1px solid #1E293B", borderRadius:8, padding:"10px 12px" }}>
+      <div style={{ color:"#64748B", fontSize:10, textTransform:"uppercase", letterSpacing:1, marginBottom:2 }}>
+        {label}
+      </div>
+      <div style={{ color, fontSize:20, fontWeight:700, fontFamily:"monospace" }}>
+        {last != null ? (unit==="%"?last.toFixed(0):last.toFixed(1)) : "—"}{unit}
+      </div>
+      <svg width={W} height={H} style={{ display:"block", marginTop:4 }}>
+        <polyline fill="none" stroke={color} strokeWidth="1.5" points={pts} opacity=".85" />
+        <polyline fill={`${color}22`} stroke="none" points={`0,${H} ${pts} ${W},${H}`} />
+      </svg>
+    </div>
+  );
+}
+
+/* ── LOG ROW ────────────────────────────────────────────────────────────── */
+function LogRow({ e }) {
+  const c = e.type==="defect"?"#EF4444":e.type==="pass"?"#22C55E":e.type==="system"?"#F59E0B":"#94A3B8";
+  return (
+    <div style={{ display:"flex", gap:10, padding:"3px 0",
+      borderBottom:"1px solid #0F172A", fontSize:11,
+      fontFamily:"'Courier New',monospace" }}>
+      <span style={{ color:"#475569", flexShrink:0 }}>{e.time}</span>
+      <span style={{ color:c }}>{e.msg}</span>
+    </div>
+  );
+}
+
+/* ── MAIN APP ───────────────────────────────────────────────────────────── */
+function App() {
+  const [status,       setStatus]       = useState(STATUS.IDLE);
+  const [activeStage,  setActiveStage]  = useState(null);
+  const [progress,     setProgress]     = useState(0);
+  const [completed,    setCompleted]    = useState(new Set());
+  const [defects,      setDefects]      = useState({});
+  const [totalProd,    setTotalProd]    = useState(0);
+  const [totalDef,     setTotalDef]     = useState(0);
+  const [curProd,      setCurProd]      = useState(0);
+  const [tempH,        setTempH]        = useState([22]);
+  const [throughH,     setThroughH]     = useState([0]);
+  const [defRateH,     setDefRateH]     = useState([0]);
+  const [log,          setLog]          = useState([]);
+  const [fault,        setFault]        = useState(null);
+  const [clock,        setClock]        = useState(new Date().toLocaleTimeString());
+
+  const statusRef  = useRef(STATUS.IDLE);
+  const prodRef    = useRef(0);
+  const defRef     = useRef(0);
+
+  /* clock tick */
+  React.useEffect(() => {
+    const t = setInterval(() => setClock(new Date().toLocaleTimeString()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const pushLog = useCallback((msg, type="info") => {
+    const t = new Date();
+    const ts = `${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}:${String(t.getSeconds()).padStart(2,"0")}`;
+    setLog(l => [{ time:ts, msg, type }, ...l].slice(0,80));
+  }, []);
+
+  const appendH = (arr, v) => [...arr.slice(-MAX_HISTORY+1), v];
+
+  const resetCycleState = () => {
+    setActiveStage(null); setProgress(0);
+    setCompleted(new Set()); setDefects({});
+    setFault(null);
+  };
+
+  /* ── CYCLE ──────────────────────────────────────────────────────────── */
+  const runCycle = useCallback(async () => {
+    while (true) {
+      if (statusRef.current !== STATUS.RUNNING) return;
+
+      const pNum = prodRef.current + 1;
+      setCurProd(pNum);
+      pushLog(`▶ Product #${pNum} — cycle started`, "system");
+
+      let productDefective = false;
+
+      for (let i = 0; i < STAGES.length; i++) {
+        if (statusRef.current !== STATUS.RUNNING) return;
+
+        const stage = STAGES[i];
+        setActiveStage(i);
+        setProgress(0);
+        setCompleted(prev => { const s=new Set(prev); s.delete(i); return s; });
+
+        const result = runStage(i);
+
+        // animate 40 steps
+        const steps=40, stepMs=stage.durationMs/steps;
+        for (let s=0; s<=steps; s++) {
+          if (statusRef.current !== STATUS.RUNNING) return;
+          setProgress(Math.round((s/steps)*100));
+          setTempH(h => appendH(h, parseFloat((result.temp+rnd(-0.5,0.5)).toFixed(1))));
+          await new Promise(r => setTimeout(r, stepMs));
+        }
+
+        if (!result.passed) {
+          productDefective = true;
+          setDefects(prev => ({ ...prev, [i]: result.defectReason }));
+          setFault({ stage: stage.label, reason: result.defectReason });
+          pushLog(`✗ [${stage.label}] DEFECT: ${result.defectReason}`, "defect");
+
+          statusRef.current = STATUS.FAULTED;
+          setStatus(STATUS.FAULTED);
+
+          prodRef.current   += 1; defRef.current += 1;
+          setTotalProd(prodRef.current);
+          setTotalDef(defRef.current);
+          setThroughH(h => appendH(h, prodRef.current));
+          setDefRateH(h => appendH(h, (defRef.current/prodRef.current)*100));
+          return;
+        } else {
+          pushLog(`✓ [${stage.label}] passed`, "pass");
+          setCompleted(prev => { const s=new Set(prev); s.add(i); return s; });
+        }
+      }
+
+      // all passed
+      setActiveStage(null);
+      prodRef.current += 1;
+      setTotalProd(prodRef.current);
+      setThroughH(h => appendH(h, prodRef.current));
+      setDefRateH(h => appendH(h, prodRef.current>0 ? (defRef.current/prodRef.current)*100 : 0));
+
+      if (!productDefective)
+        pushLog(`✅ Product #${pNum} — COMPLETE & PASSED`, "pass");
+
+      await new Promise(r => setTimeout(r, 600));
+    }
+  }, [pushLog]);
+
+  /* ── HANDLERS ───────────────────────────────────────────────────────── */
+  const handleStart = () => {
+    if (statusRef.current === STATUS.RUNNING) return;
+    resetCycleState();
+    statusRef.current = STATUS.RUNNING;
+    setStatus(STATUS.RUNNING);
+    pushLog("🟢 Production line STARTED", "system");
+    setTimeout(() => runCycle(), 200);
+  };
+
+  const handleStop = () => {
+    statusRef.current = STATUS.STOPPED;
+    setStatus(STATUS.STOPPED);
+    setActiveStage(null); setProgress(0);
+    pushLog("🔴 Production line STOPPED by operator", "system");
+  };
+
+  const handleReset = () => {
+    statusRef.current = STATUS.IDLE;
+    setStatus(STATUS.IDLE);
+    resetCycleState();
+    prodRef.current=0; defRef.current=0;
+    setTotalProd(0); setTotalDef(0); setCurProd(0);
+    setTempH([22]); setThroughH([0]); setDefRateH([0]);
+    pushLog("🔁 System RESET", "system");
+  };
+
+  const handleAck = () => {
+    if (statusRef.current !== STATUS.FAULTED) return;
+    statusRef.current = STATUS.RUNNING;
+    setStatus(STATUS.RUNNING);
+    setFault(null); setDefects({}); setCompleted(new Set()); setActiveStage(null);
+    pushLog("⚡ Fault acknowledged — restarting cycle", "system");
+    setTimeout(() => runCycle(), 400);
+  };
+
+  const goodParts  = totalProd - totalDef;
+  const defectRate = totalProd>0 ? ((totalDef/totalProd)*100).toFixed(1) : "0.0";
+
+  /* ── BTN STYLE ──────────────────────────────────────────────────────── */
+  const btnStyle = (active, bg, bgOff="#1C1917", clr="white", clrOff="#57534E") => ({
+    background: active ? bg : bgOff,
+    color: active ? clr : clrOff,
+    border:"none", borderRadius:6, padding:"10px 0",
+    cursor: active?"pointer":"not-allowed",
+    fontWeight:700, fontSize:13, letterSpacing:.5,
+    transition:"all .2s", width:"100%",
+  });
+
+  /* ── RENDER ─────────────────────────────────────────────────────────── */
+  return (
+    <div style={{ minHeight:"100vh", background:"#050A14",
+      color:"#F1F5F9", fontFamily:"'Segoe UI',sans-serif",
+      padding:"18px 22px" }}>
+
+      {/* HEADER */}
+      <div style={{ display:"flex", alignItems:"center",
+        justifyContent:"space-between", marginBottom:18 }}>
+        <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+          <div style={{ width:38, height:38, borderRadius:9,
+            background:"linear-gradient(135deg,#3B82F6,#8B5CF6)",
+            display:"flex", alignItems:"center", justifyContent:"center", fontSize:22 }}>
+            🖊
+          </div>
+          <div>
+            <div style={{ fontWeight:800, fontSize:17, letterSpacing:-.5 }}>MarkerLine v1.0</div>
+            <div style={{ color:"#475569", fontSize:10, letterSpacing:1 }}>
+              INK MARKER PRODUCTION — HMI CONTROL PANEL
+            </div>
+          </div>
+        </div>
+        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+          <StatusBadge status={status} />
+          <span style={{ color:"#334155", fontSize:12, fontFamily:"monospace" }}>{clock}</span>
+        </div>
+      </div>
+
+      {/* FAULT BANNER */}
+      {status===STATUS.FAULTED && fault && (
+        <div className="fault-pulse" style={{
+          background:"#1C0B0B", border:"1px solid #EF4444",
+          borderRadius:8, padding:"11px 16px", marginBottom:14,
+          display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+          <div>
+            <div style={{ color:"#EF4444", fontWeight:700, fontSize:13 }}>
+              ⚠ MACHINE FAULTED — {fault.stage}
+            </div>
+            <div style={{ color:"#FCA5A5", fontSize:11, marginTop:3 }}>
+              Defect: {fault.reason}. Inspect and acknowledge to resume.
+            </div>
+          </div>
+          <button onClick={handleAck} style={{
+            background:"#EF4444", color:"white", border:"none",
+            borderRadius:6, padding:"8px 14px", cursor:"pointer",
+            fontWeight:700, fontSize:12, whiteSpace:"nowrap", marginLeft:12 }}>
+            ACKNOWLEDGE
+          </button>
+        </div>
+      )}
+
+      {/* STAGE CARDS */}
+      <div style={{ display:"flex", gap:10, marginBottom:16, flexWrap:"wrap" }}>
+        {STAGES.map((s,i) => (
+          <StageCard key={s.id} stage={s}
+            active={activeStage===i}
+            completed={completed.has(i)}
+            defect={defects[i]||null}
+            progress={activeStage===i?progress:0} />
+        ))}
+      </div>
+
+      {/* MAIN GRID */}
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)",
+        gap:12, marginBottom:14 }}>
+
+        {/* KPIs */}
+        <div style={{ background:"#0A0F1A", border:"1px solid #1E293B",
+          borderRadius:10, padding:14 }}>
+          <div style={{ color:"#64748B", fontSize:10, textTransform:"uppercase",
+            letterSpacing:1, marginBottom:10 }}>Production KPIs</div>
+          {[
+            { label:"Total Produced",   value:totalProd,         color:"#F1F5F9" },
+            { label:"Good Parts",       value:goodParts,         color:"#22C55E" },
+            { label:"Defective",        value:totalDef,          color:"#EF4444" },
+            { label:"Defect Rate",      value:`${defectRate}%`,  color:totalDef>0?"#F59E0B":"#22C55E" },
+            { label:"Current Product #",value:curProd||"—",      color:"#60A5FA" },
+          ].map(k => (
+            <div key={k.label} style={{ display:"flex", justifyContent:"space-between",
+              alignItems:"center", padding:"5px 0", borderBottom:"1px solid #0F172A" }}>
+              <span style={{ color:"#64748B", fontSize:11 }}>{k.label}</span>
+              <span style={{ color:k.color, fontWeight:700, fontSize:13,
+                fontFamily:"monospace" }}>{k.value}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Charts col 1 */}
+        <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+          <Chart data={tempH}    color="#F59E0B" label="Temperature"  unit="°C" />
+          <Chart data={defRateH} color="#EF4444" label="Defect Rate"  unit="%" />
+        </div>
+
+        {/* Charts col 2 + controls */}
+        <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+          <Chart data={throughH} color="#22C55E" label="Total Throughput" unit="" />
+
+          <div style={{ background:"#0A0F1A", border:"1px solid #1E293B",
+            borderRadius:10, padding:14 }}>
+            <div style={{ color:"#64748B", fontSize:10, textTransform:"uppercase",
+              letterSpacing:1, marginBottom:10 }}>Machine Controls</div>
+            <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+              <button onClick={handleStart}
+                disabled={status===STATUS.RUNNING}
+                style={btnStyle(status!==STATUS.RUNNING,"#15803D","#052E16","white","#4ADE8055")}>
+                ▶ START
+              </button>
+              <button onClick={handleStop}
+                disabled={status!==STATUS.RUNNING}
+                style={btnStyle(status===STATUS.RUNNING,"#B91C1C")}>
+                ■ STOP
+              </button>
+              <button onClick={handleReset}
+                style={{ background:"#1E293B", color:"#94A3B8",
+                  border:"1px solid #334155", borderRadius:6, padding:"10px 0",
+                  cursor:"pointer", fontWeight:700, fontSize:13, width:"100%",
+                  transition:"all .2s" }}>
+                ↺ RESET
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* EVENT LOG */}
+      <div style={{ background:"#0A0F1A", border:"1px solid #1E293B",
+        borderRadius:10, padding:14 }}>
+        <div style={{ display:"flex", justifyContent:"space-between",
+          marginBottom:8, color:"#64748B", fontSize:10,
+          textTransform:"uppercase", letterSpacing:1 }}>
+          <span>Event Log</span>
+          <span style={{ fontFamily:"monospace" }}>{log.length} entries</span>
+        </div>
+        <div style={{ maxHeight:150, overflowY:"auto" }}>
+          {log.length===0
+            ? <div style={{ color:"#334155", fontSize:11,
+                fontFamily:"monospace", padding:"6px 0" }}>
+                No events. Press START to begin production.
+              </div>
+            : log.map((e,i) => <LogRow key={i} e={e} />)
+          }
+        </div>
+      </div>
+
+      {/* FOOTER */}
+      <div style={{ marginTop:12, display:"flex", justifyContent:"space-between",
+        color:"#1E293B", fontSize:10, fontFamily:"monospace" }}>
+        <span>MarkerLine HMI v1.0 — SRH Advanced Programming Project © 2026</span>
+        <span>Backend: Python · DB: InfluxDB · Dashboard: Grafana</span>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
